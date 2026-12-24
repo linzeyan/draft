@@ -28,16 +28,28 @@ const MAX_FETCH: f64 = 8.0 * 1024.0 * 1024.0;
 /// [`FilePicker::fetch`] shares the slot: a URL is another door text arrives
 /// through, and putting it here means a fetched `.draft.json` is recognised
 /// as a project exactly the way a dropped one is.
-#[derive(Default, Clone)]
+#[derive(Clone)]
 pub struct FilePicker {
     slot: Rc<RefCell<Option<Loaded>>>,
     /// Why the last attempt produced nothing. Only a fetch fills this in: a
     /// cancelled dialog is not a failure, but a link that does not open is,
     /// and the person who followed it is owed the reason.
     problem: Rc<RefCell<Option<String>>>,
+    /// Woken when a slot fills: the text arrives between frames, and an idle
+    /// window draws no next frame to notice it on.
+    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+    ctx: egui::Context,
 }
 
 impl FilePicker {
+    pub fn new(ctx: egui::Context) -> Self {
+        Self {
+            slot: Rc::default(),
+            problem: Rc::default(),
+            ctx,
+        }
+    }
+
     pub fn take(&self) -> Option<Loaded> {
         self.slot.borrow_mut().take()
     }
@@ -85,36 +97,26 @@ impl FilePicker {
         input.set_type("file");
         input.set_accept(".sql,.ddl,.txt,.json,text/plain,application/json");
 
-        let slot = self.slot.clone();
+        let (slot, ctx) = (self.slot.clone(), self.ctx.clone());
         let source = input.clone();
-        let on_change = Closure::<dyn FnMut()>::new(move || {
+        // Frees itself once called: a closure that is forgotten instead keeps
+        // the file it read for as long as the tab is open.
+        let on_change = Closure::once_into_js(move || {
             let Some(file) = source.files().and_then(|f| f.get(0)) else {
                 return;
             };
-            let Ok(reader) = web_sys::FileReader::new() else {
-                return;
-            };
-            let name = file.name();
-            let slot = slot.clone();
-            let done = reader.clone();
-            let on_load = Closure::<dyn FnMut()>::new(move || {
-                if let Some(text) = done.result().ok().and_then(|v| v.as_string()) {
+            wasm_bindgen_futures::spawn_local(async move {
+                let text = wasm_bindgen_futures::JsFuture::from(file.text()).await;
+                if let Some(text) = text.ok().and_then(|v| v.as_string()) {
                     *slot.borrow_mut() = Some(Loaded {
-                        name: name.clone(),
+                        name: file.name(),
                         text,
                     });
+                    ctx.request_repaint();
                 }
             });
-            reader.set_onload(Some(on_load.as_ref().unchecked_ref()));
-            // The closure has to outlive this scope to be callable at all, and
-            // the element it belongs to is dropped by the browser once the
-            // dialog closes. One small leak per file opened, by hand, is the
-            // price of the platform's callback model.
-            on_load.forget();
-            let _ = reader.read_as_text(&file);
         });
-        input.set_onchange(Some(on_change.as_ref().unchecked_ref()));
-        on_change.forget();
+        input.set_onchange(Some(on_change.unchecked_ref()));
         input.click();
     }
 }
@@ -144,12 +146,13 @@ impl FilePicker {
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| "dropped.sql".to_owned());
-        let slot = self.slot.clone();
+        let (slot, ctx) = (self.slot.clone(), self.ctx.clone());
         wasm_bindgen_futures::spawn_local(async move {
             if let Ok(bytes) = file.bytes_async().await
                 && let Ok(text) = String::from_utf8(bytes)
             {
                 *slot.borrow_mut() = Some(Loaded { name, text });
+                ctx.request_repaint();
             }
         });
     }
@@ -171,11 +174,13 @@ impl FilePicker {
         use wasm_bindgen_futures::JsFuture;
 
         let (slot, problem) = (self.slot.clone(), self.problem.clone());
+        let ctx = self.ctx.clone();
         let url = url.to_owned();
         wasm_bindgen_futures::spawn_local(async move {
             let report = |message: String| {
                 warn(&message);
                 *problem.borrow_mut() = Some(message);
+                ctx.request_repaint();
             };
             let Some(window) = web_sys::window() else {
                 return;
@@ -224,6 +229,7 @@ impl FilePicker {
                 name: file_name(&url),
                 text,
             });
+            ctx.request_repaint();
         });
     }
 

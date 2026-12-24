@@ -27,6 +27,8 @@ pub struct Cost {
     pub parse: f32,
     pub measure: f32,
     pub layout: f32,
+    /// The text turned into a different schema, so the engine placed all of it.
+    pub replaced: bool,
 }
 
 fn ms(since: Instant) -> f32 {
@@ -113,11 +115,13 @@ impl Document {
         self.sizes = self.measurer.measure(&self.schema, fonts, styles);
         let measure = ms(started);
         let placing = Instant::now();
+        let replaced = self.placement.replaced_by(&self.schema);
         self.layout = self.placement.arrange(&self.schema, &self.sizes, options);
         Cost {
             parse: 0.0,
             measure,
             layout: ms(placing),
+            replaced,
         }
     }
 

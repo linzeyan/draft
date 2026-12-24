@@ -414,6 +414,7 @@ mod tests {
                 parse: 1.0,
                 measure: 2.0,
                 layout: 3.0,
+                replaced: false,
             });
             // Two mirror writes, on idle frames, as the debounce arranges: the
             // bucket exists precisely because no other bucket would have taken

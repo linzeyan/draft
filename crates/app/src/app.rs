@@ -180,6 +180,13 @@ enum Cjk {
     Installed,
 }
 
+/// What the dialog says when something asked for did not happen.
+#[derive(Clone)]
+struct Problem {
+    title: &'static str,
+    text: String,
+}
+
 /// Which raster format an export is asked for.
 #[derive(Clone, Copy)]
 enum Raster {
@@ -192,6 +199,13 @@ impl Raster {
         match self {
             Self::Png => "png",
             Self::Webp => "webp",
+        }
+    }
+
+    fn longest_side(self) -> f32 {
+        match self {
+            Self::Png => f32::INFINITY,
+            Self::Webp => draft_export::WEBP_SIDE,
         }
     }
 
@@ -255,8 +269,8 @@ pub struct App {
     note_edit: Option<usize>,
     /// A re-arrange waiting on its confirmation.
     pending_arrange: Option<Arrange>,
-    /// Why a URL this application was asked to open produced nothing.
-    problem: Option<String>,
+    /// Something that was asked for and did not happen, for the dialog.
+    problem: Option<Problem>,
     /// The generation the page's text mirror was written from. `MAX` so the
     /// first frame writes it: nothing has been mirrored yet, and generation 0
     /// is a real state.
@@ -344,7 +358,7 @@ impl App {
         // A `#u=` link asks for somebody else's schema. It arrives later, so
         // what is on screen until then is the sample or the last session —
         // which is also what stays there if the fetch fails.
-        let picker = FilePicker::default();
+        let picker = FilePicker::new(cc.egui_ctx.clone());
         if let Some(url) = startup.url.filter(|_| startup.project.is_none()) {
             picker.fetch(&url);
         }
@@ -649,6 +663,11 @@ fn apply_visuals(ctx: &egui::Context, dark: bool) {
 
 impl eframe::App for App {
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
+        // More than a browser keeps for a page: writing all of it out twice a
+        // minute only to be refused is a stall with nothing to show for it.
+        if cfg!(target_arch = "wasm32") && self.doc.sql.chars().count() > 5 << 20 {
+            return;
+        }
         eframe::set_value(storage, eframe::APP_KEY, &self.project());
     }
 
@@ -670,7 +689,10 @@ impl eframe::App for App {
             self.open(&ctx, loaded.name, loaded.text);
         }
         if let Some(problem) = self.picker.take_problem() {
-            self.problem = Some(problem);
+            self.problem = Some(Problem {
+                title: "Could not open that link",
+                text: problem,
+            });
         }
         self.take_dropped_files(&ctx);
         self.install_cjk(&ctx);
@@ -863,7 +885,8 @@ impl App {
         // statement somebody is in the middle of writing is a state they are
         // entitled to get back to.
         self.record();
-        if cost.is_some() {
+        if let Some(cost) = &cost {
+            self.fit_pending |= cost.replaced;
             // Typing or pasting is the other way text arrives, and a schema
             // pasted into the pane is the most likely way a CJK one arrives at
             // all.
@@ -1124,16 +1147,27 @@ impl App {
     }
 
     /// A raster export, at 2x so the file is worth putting in a document rather
-    /// than being the pixels the screen already had.
+    /// than being the pixels the screen already had, or at what fits when 2x is
+    /// more than an image can hold.
     ///
     /// One function for both formats because they differ in nothing but the
     /// encoder: the same shapes, the same scale, the same padding. Two copies
     /// would be two places for those to drift apart.
-    fn export_raster(&self, ctx: &egui::Context, format: Raster) {
-        const SCALE: f32 = 2.0;
-        let (shapes, size) = self.export_shapes(ctx, SCALE);
+    fn export_raster(&mut self, ctx: &egui::Context, format: Raster) {
+        let canvas = self.doc.bounds().size() + egui::Vec2::splat(EXPORT_PAD * 2.0);
+        let scale = match draft_export::raster_scale(canvas, 2.0, format.longest_side()) {
+            Ok(scale) => scale,
+            Err(text) => {
+                self.problem = Some(Problem {
+                    title: "Could not export this image",
+                    text,
+                });
+                return;
+            }
+        };
+        let (shapes, size) = self.export_shapes(ctx, scale);
         let background = self.settings.theme().background;
-        let pad = EXPORT_PAD * SCALE;
+        let pad = EXPORT_PAD * scale;
         let image = ctx.fonts_mut(|fonts| match format {
             Raster::Png => draft_export::png(&shapes, size, background, pad, fonts),
             Raster::Webp => draft_export::webp(&shapes, size, background, pad, fonts),
@@ -1144,7 +1178,12 @@ impl App {
                 bytes,
                 format.mime(),
             ),
-            Err(e) => eprintln!("draft: {e}"),
+            Err(text) => {
+                self.problem = Some(Problem {
+                    title: "Could not export this image",
+                    text,
+                })
+            }
         }
     }
 
@@ -1496,9 +1535,9 @@ impl App {
         };
         let modal = egui::Modal::new(egui::Id::new("problem")).show(ctx, |ui| {
             ui.set_max_width(440.0);
-            ui.label(RichText::new("Could not open that link").strong());
+            ui.label(RichText::new(problem.title).strong());
             ui.add_space(8.0);
-            ui.label(problem);
+            ui.label(&problem.text);
             ui.add_space(12.0);
             if ui.button("Close").clicked() {
                 self.problem = None;
@@ -1894,6 +1933,10 @@ fn file_stem(name: &str) -> &str {
         _ => name,
     }
 }
+
+#[cfg(test)]
+#[path = "stress.rs"]
+mod stress;
 
 #[cfg(test)]
 mod tests {

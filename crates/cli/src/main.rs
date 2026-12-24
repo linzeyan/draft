@@ -87,7 +87,7 @@ fn run() -> Result<(), String> {
     write_out(args.output.as_deref(), &body)
 }
 
-/// 2x for the raster, matching the application's own export. A diagram at 1x
+/// 2x for the raster where it fits, matching the application's own export. A diagram at 1x
 /// is a diagram that looks soft in every document it is pasted into.
 const PNG_SCALE: f32 = 2.0;
 
@@ -117,7 +117,12 @@ fn render(schema: &Schema, sql: &str, args: &Args) -> Result<Output, String> {
     let placed = draft_layout::layout(schema, &sizes, &args.options);
     // Text is laid out at the scale it will be rasterised at, so the raster
     // path builds its own shapes rather than scaling the vector ones.
-    let scale = if args.png { PNG_SCALE } else { 1.0 };
+    let scale = if args.png {
+        let canvas = Vec2::new(placed.size.w, placed.size.h) + Vec2::splat(MARGIN * 2.0);
+        draft_export::raster_scale(canvas, PNG_SCALE, f32::INFINITY)?
+    } else {
+        1.0
+    };
     let shapes = draft_view::shapes(schema, &placed, &args.theme, &styles, scale, &mut view);
     let size = Vec2::new(placed.size.w, placed.size.h) * scale;
 

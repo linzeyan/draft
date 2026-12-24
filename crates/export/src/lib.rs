@@ -12,7 +12,7 @@
 
 mod raster;
 
-pub use raster::{png, webp};
+pub use raster::{WEBP_SIDE, png, raster_scale, webp};
 
 use std::fmt::Write as _;
 

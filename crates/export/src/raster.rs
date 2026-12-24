@@ -13,7 +13,40 @@
 //! window happens to be. A diagram is worth more than a screenshot of one.
 
 use epaint::text::FontsView;
-use epaint::{Color32, ColorImage, Mesh, Shape, Tessellator, Vec2, Vertex};
+use epaint::{Color32, ColorImage, Mesh, Pos2, Shape, Tessellator, Vec2, Vertex};
+
+/// The most pixels an image may have: four bytes each here, and a second buffer
+/// inside the encoder. The failure mode of finding out by allocating is a
+/// browser tab that simply dies.
+const MAX_PIXELS: f32 = 64_000_000.0;
+
+/// The longest side a WebP can store.
+pub const WEBP_SIDE: f32 = 16_383.0;
+
+/// The largest scale up to `want` at which `canvas`, margins included, is still
+/// an image no longer than `side`. An error when even 1x is not: text any
+/// smaller cannot be read.
+pub fn raster_scale(canvas: Vec2, want: f32, side: f32) -> Result<f32, String> {
+    let fits = (MAX_PIXELS / (canvas.x * canvas.y))
+        .sqrt()
+        .min(side / canvas.max_elem());
+    if fits >= want {
+        return Ok(want);
+    }
+    // A hair under the limit, because the sides are rounded to whole pixels.
+    let scale = fits * 0.999;
+    if scale < 1.0 {
+        return Err(too_big(canvas.x, canvas.y));
+    }
+    Ok(scale)
+}
+
+fn too_big(w: f32, h: f32) -> String {
+    format!(
+        "The diagram is {w:.0} x {h:.0} pixels, which is more than an image can \
+         hold. Export SVG instead."
+    )
+}
 
 /// Render shapes to a PNG, one unit per pixel.
 pub fn png(
@@ -28,6 +61,7 @@ pub fn png(
     let mut encoder = png::Encoder::new(&mut out, buffer.w as u32, buffer.h as u32);
     encoder.set_color(png::ColorType::Rgba);
     encoder.set_depth(png::BitDepth::Eight);
+    encoder.set_filter(png::Filter::NoFilter);
     encoder
         .write_header()
         .and_then(|mut w| w.write_image_data(&buffer.pixels))
@@ -83,15 +117,8 @@ fn raster(
     if w == 0 || h == 0 {
         return Err("nothing to export: the diagram has no area".to_owned());
     }
-    // Four bytes a pixel here, and a second buffer inside the encoder. A wide
-    // schema at 2x reaches this quickly, and the failure mode of finding out by
-    // allocating is a browser tab that simply dies.
-    const LIMIT: usize = 64_000_000;
-    if w * h > LIMIT {
-        return Err(format!(
-            "the diagram is {w} x {h} pixels, which is more than an image can \
-             usefully be — export SVG instead"
-        ));
+    if (w * h) as f32 > MAX_PIXELS {
+        return Err(too_big(canvas.x, canvas.y));
     }
 
     let atlas = fonts.image();
@@ -138,14 +165,9 @@ impl Buffer {
 
     fn draw(&mut self, mesh: &Mesh, atlas: &ColorImage) {
         for triangle in mesh.indices.as_chunks::<3>().0 {
-            let Some(v) = triangle
-                .iter()
-                .map(|&i| mesh.vertices.get(i as usize))
-                .collect::<Option<Vec<_>>>()
-            else {
-                continue;
-            };
-            self.triangle([v[0], v[1], v[2]], atlas);
+            if let [Some(a), Some(b), Some(c)] = triangle.map(|i| mesh.vertices.get(i as usize)) {
+                self.triangle([a, b, c], atlas);
+            }
         }
     }
 
@@ -165,10 +187,18 @@ impl Buffer {
         let x1 = (a.x.max(b.x).max(c.x).ceil().max(0.0) as usize + 1).min(self.w);
         let y1 = (a.y.max(b.y).max(c.y).ceil().max(0.0) as usize + 1).min(self.h);
 
+        let colours = v.map(|vertex| straight(vertex.color));
+        let flat = colours[0] == colours[1] && colours[1] == colours[2];
+        // Solid shapes point all three corners at the atlas's opaque white
+        // texel, so for those one sample is every sample.
+        let texel = (v[0].uv == v[1].uv && v[1].uv == v[2].uv)
+            .then(|| sample(atlas, [v[0].uv.x, v[0].uv.y]));
+
         for y in y0..y1 {
-            for x in x0..x1 {
+            let py = y as f32 + 0.5;
+            let (from, to) = span(a, b, c, area, py, x0, x1);
+            for x in from..to {
                 let px = x as f32 + 0.5;
-                let py = y as f32 + 0.5;
                 // Barycentric weights, named for the vertex each belongs to.
                 let wb = ((px - a.x) * (c.y - a.y) - (c.x - a.x) * (py - a.y)) / area;
                 let wc = ((b.x - a.x) * (py - a.y) - (px - a.x) * (b.y - a.y)) / area;
@@ -176,17 +206,18 @@ impl Buffer {
                 if wa < 0.0 || wb < 0.0 || wc < 0.0 {
                     continue;
                 }
-                let weights = [wa, wb, wc];
-                let colour = mix(v, weights);
-                let uv = [
-                    v[0].uv.x * wa + v[1].uv.x * wb + v[2].uv.x * wc,
-                    v[0].uv.y * wa + v[1].uv.y * wb + v[2].uv.y * wc,
-                ];
+                let colour = if flat {
+                    colours[0]
+                } else {
+                    mix(&colours, [wa, wb, wc])
+                };
                 // The same product the renderer's fragment shader computes:
-                // the vertex colour times the texel. Solid shapes point at the
-                // atlas's opaque white texel, so they come through unchanged;
-                // a glyph's texel is white with the coverage in its alpha.
-                let texel = sample(atlas, uv);
+                // the vertex colour times the texel. A glyph's texel is white
+                // with the coverage in its alpha.
+                let texel = texel.unwrap_or_else(|| {
+                    let uv = |of: fn(&Vertex) -> f32| of(v[0]) * wa + of(v[1]) * wb + of(v[2]) * wc;
+                    sample(atlas, [uv(|v| v.uv.x), uv(|v| v.uv.y)])
+                });
                 self.put(
                     x,
                     y,
@@ -211,6 +242,11 @@ impl Buffer {
             return;
         }
         let i = (y * self.w + x) * 4;
+        if alpha >= 1.0 {
+            let [r, g, b] = rgb.map(|c| (c.clamp(0.0, 1.0) * 255.0).round() as u8);
+            self.pixels[i..i + 4].copy_from_slice(&[r, g, b, 0xff]);
+            return;
+        }
         let dst_a = f32::from(self.pixels[i + 3]) / 255.0;
         let out_a = alpha + dst_a * (1.0 - alpha);
         if out_a <= 0.0 {
@@ -225,16 +261,48 @@ impl Buffer {
     }
 }
 
-/// Interpolate three vertex colours, un-premultiplied.
+/// The pixels of row `py` that can be inside the triangle, give or take one:
+/// a table's body is two triangles as big as the table, and half of each one's
+/// bounding box is outside it.
+fn span(a: Pos2, b: Pos2, c: Pos2, area: f32, py: f32, x0: usize, x1: usize) -> (usize, usize) {
+    let (mut low, mut high) = (x0 as f32, x1 as f32);
+    // Each weight is linear in x: `at` where x is `a.x`, `slope` per pixel.
+    let slope_b = (c.y - a.y) / area;
+    let at_b = -(c.x - a.x) * (py - a.y) / area;
+    let slope_c = -(b.y - a.y) / area;
+    let at_c = (b.x - a.x) * (py - a.y) / area;
+    for (slope, at) in [
+        (slope_b, at_b),
+        (slope_c, at_c),
+        (-slope_b - slope_c, 1.0 - at_b - at_c),
+    ] {
+        let zero = a.x - at / slope;
+        if slope > 0.0 {
+            low = low.max(zero - 2.0);
+        } else if slope < 0.0 {
+            high = high.min(zero + 2.0);
+        }
+    }
+    (
+        (low.max(0.0) as usize).max(x0),
+        (high.max(0.0) as usize).min(x1),
+    )
+}
+
+/// A colour as four channels, un-premultiplied.
 ///
 /// `Color32` is premultiplied, so a fully transparent vertex carries no hue at
 /// all. Interpolating in that form drags every feathered edge towards black.
-fn mix(v: [&Vertex; 3], weights: [f32; 3]) -> [f32; 4] {
+fn straight(colour: Color32) -> [f32; 4] {
+    colour.to_srgba_unmultiplied().map(|c| f32::from(c) / 255.0)
+}
+
+/// Interpolate three vertex colours.
+fn mix(colours: &[[f32; 4]; 3], weights: [f32; 3]) -> [f32; 4] {
     let mut out = [0.0; 4];
-    for (vertex, weight) in v.iter().zip(weights) {
-        let straight = vertex.color.to_srgba_unmultiplied();
-        for (channel, value) in straight.iter().enumerate() {
-            out[channel] += f32::from(*value) / 255.0 * weight;
+    for (colour, weight) in colours.iter().zip(weights) {
+        for (channel, value) in colour.iter().enumerate() {
+            out[channel] += value * weight;
         }
     }
     out
@@ -263,9 +331,8 @@ fn sample(atlas: &ColorImage, uv: [f32; 2]) -> [f32; 4] {
         (x0, y1, (1.0 - fx) * fy),
         (x1, y1, fx * fy),
     ] {
-        let straight = atlas.pixels[ty * w + tx].to_srgba_unmultiplied();
-        for (channel, value) in straight.iter().enumerate() {
-            out[channel] += f32::from(*value) / 255.0 * weight;
+        for (channel, value) in straight(atlas.pixels[ty * w + tx]).iter().enumerate() {
+            out[channel] += value * weight;
         }
     }
     out
@@ -275,7 +342,7 @@ fn sample(atlas: &ColorImage, uv: [f32; 2]) -> [f32; 4] {
 mod tests {
     use super::*;
     use epaint::text::{Fonts, TextOptions};
-    use epaint::{CornerRadius, Pos2, Rect, Stroke, StrokeKind};
+    use epaint::{CornerRadius, Rect, Stroke, StrokeKind};
 
     fn fonts() -> Fonts {
         Fonts::new(
@@ -449,6 +516,28 @@ mod tests {
         let mut actual = vec![0; decoder.output_buffer_size().expect("a bounded image")];
         decoder.read_image(&mut actual).expect("one frame");
         assert_eq!(actual, expected, "the two formats disagree about the image");
+    }
+
+    /// 2x is what makes an export worth having, and a diagram of a hundred and
+    /// fifty tables does not fit at 2x: it used to be refused, with nobody told.
+    #[test]
+    fn a_big_diagram_is_exported_at_the_scale_that_fits() {
+        let small = Vec2::new(2_000.0, 1_000.0);
+        assert_eq!(raster_scale(small, 2.0, WEBP_SIDE), Ok(2.0));
+
+        for (canvas, side) in [
+            (Vec2::new(8_000.0, 5_000.0), f32::INFINITY),
+            (Vec2::new(12_000.0, 1_000.0), WEBP_SIDE),
+        ] {
+            let scale = raster_scale(canvas, 2.0, side).expect("it fits at 1x");
+            assert!((1.0..2.0).contains(&scale), "{canvas:?} at {scale}");
+            let image = (canvas * scale).round();
+            assert!(image.x * image.y <= MAX_PIXELS && image.x <= side);
+        }
+
+        let huge = Vec2::new(20_000.0, 10_000.0);
+        let refused = raster_scale(huge, 2.0, f32::INFINITY).expect_err("200 megapixels at 1x");
+        assert!(refused.contains("SVG"), "no way out offered: {refused}");
     }
 
     /// A diagram nobody can export is better than a tab that dies allocating.

@@ -18,7 +18,7 @@
 //! became editable (Phase 8.4 stage c). A second copy of these three passes
 //! would be a second answer to "did that table move".
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use draft_ddl::Schema;
 
@@ -77,11 +77,11 @@ pub struct Placement {
 impl Placement {
     /// Position every table in `schema`, keeping whatever we can.
     ///
-    /// The layout engine runs only when there is a table nothing else can
-    /// account for, which is why typing is cheap: renaming a column touches no
-    /// name at all, so this is a map lookup per table and nothing more.
+    /// The layout engine runs only for a schema this has not placed before,
+    /// which is why typing is cheap: renaming a column touches no name at all,
+    /// so this is a map lookup per table and nothing more.
     pub fn arrange(&mut self, schema: &Schema, sizes: &[Size], options: &Options) -> Layout {
-        if self.prev.is_empty() {
+        if self.replaced_by(schema) {
             let engine = crate::layout(schema, sizes, options);
             let by_hand = vec![false; engine.nodes.len()];
             return self.adopt(engine, schema, &by_hand);
@@ -140,6 +140,29 @@ impl Placement {
             h: nodes.iter().map(|r| r.bottom()).fold(0.0, f32::max),
         };
         self.adopt(Layout { nodes, size }, schema, &by_hand)
+    }
+
+    /// Whether `schema` is a different schema rather than an edit of the one
+    /// placed here: most of the old tables are gone and most of the new ones
+    /// were never seen. Its tables have nothing to keep, and dealing them the
+    /// places of boxes of other sizes stacks them on top of each other.
+    ///
+    /// One table turning into one other table is a rename.
+    pub fn replaced_by(&self, schema: &Schema) -> bool {
+        let (old, new) = (self.prev.len(), schema.tables.len());
+        if old == 0 {
+            return true;
+        }
+        if old.max(new) == 1 {
+            return false;
+        }
+        let names: HashSet<&str> = schema.tables.iter().map(|t| t.name.as_str()).collect();
+        let kept = self
+            .prev
+            .iter()
+            .filter(|p| names.contains(p.name.as_str()))
+            .count();
+        (old - kept) * 2 > old && new.saturating_sub(kept) * 2 > new
     }
 
     /// Move one table, and remember it there.
@@ -445,6 +468,58 @@ mod tests {
         p.reset();
         arrange(&mut p, &renamed);
         assert_eq!(p.moved(), 0, "Arrange did not hand everything back");
+    }
+
+    /// Selecting everything and pasting your own script over the sample is how
+    /// most people arrive. Dealt the sample's places, their tables landed on
+    /// top of each other and the rest went down one long column.
+    #[test]
+    fn a_different_schema_is_arranged_as_if_it_had_been_opened() {
+        let other: String = (0..30)
+            .map(|i| {
+                let columns = ", note text".repeat(i % 7);
+                format!(
+                    "CREATE TABLE item_{i} (id bigint PRIMARY KEY, \
+                     parent bigint REFERENCES item_{}(id){columns});\n",
+                    i / 3
+                )
+            })
+            .collect();
+        // One name in common, as two shops both have `orders`.
+        let other = format!("{other}CREATE TABLE orders (id bigint PRIMARY KEY);\n");
+
+        let mut p = Placement::default();
+        arrange(&mut p, BASE);
+        let (_, pasted) = arrange(&mut p, &other);
+        let (_, opened) = arrange(&mut Placement::default(), &other);
+        assert_eq!(pasted.nodes, opened.nodes);
+        for (i, a) in pasted.nodes.iter().enumerate() {
+            for b in &pasted.nodes[i + 1..] {
+                assert!(!overlaps(a, b), "{a:?} is on top of {b:?}");
+            }
+        }
+    }
+
+    /// The other side of that rule: an edit, however large, is not a new
+    /// schema, and what is left of the old one stays where it was.
+    #[test]
+    fn an_edit_is_never_mistaken_for_a_different_schema() {
+        let mut p = Placement::default();
+        let (schema, first) = arrange(&mut p, BASE);
+        let was = at(&schema, &first, "orders");
+
+        let many: String = (0..30)
+            .map(|i| format!("CREATE TABLE extra_{i} (id bigint PRIMARY KEY);\n"))
+            .collect();
+        let (schema, layout) = arrange(&mut p, &format!("{BASE}{many}"));
+        assert_eq!(at(&schema, &layout, "orders"), was, "moved by an addition");
+
+        let only = "CREATE TABLE orders (id bigint PRIMARY KEY);\n";
+        let (schema, layout) = arrange(&mut p, only);
+        assert_eq!(at(&schema, &layout, "orders"), was, "moved by a deletion");
+
+        let (schema, layout) = arrange(&mut p, &only.replace("orders", "sales"));
+        assert_eq!(at(&schema, &layout, "sales"), was, "moved by a rename");
     }
 
     /// Arranging is a command, and a command that did nothing when you had
