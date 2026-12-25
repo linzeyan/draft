@@ -82,7 +82,7 @@ const page = ({ slug, title, description, body }) => `<!doctype html>
         on your desktop, and on the command line. No account, no server, no
         telemetry.
       </p>
-      <p><a href="https://github.com/linzeyan/draft">Source and issues</a> · <a href="/privacy/">What happens to your schema</a></p>
+      <p><a href="https://github.com/linzeyan/draft">Source and issues</a> · <a href="/privacy/">What happens to your schema</a> · <a href="https://linzeyan.github.io/support/">Sponsor</a></p>
     </footer>
   </body>
 </html>

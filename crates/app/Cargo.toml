@@ -59,7 +59,7 @@ js-sys = "0.3"
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 # Window-system backends only the desktop build needs. Cargo merges these
 # features with the entry above rather than replacing it.
-eframe = { version = "0.36.2", default-features = false, features = ["wayland", "x11"] }
+eframe = { version = "0.36.2", default-features = false, features = ["links", "wayland", "x11"] }
 # `xdg-portal` keeps the Linux build off GTK; `tokio` is what the portal backend
 # needs to drive its D-Bus calls.
 rfd = { version = "0.15", default-features = false, features = ["xdg-portal", "tokio"] }

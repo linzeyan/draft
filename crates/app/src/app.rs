@@ -56,6 +56,8 @@ const NARROW: f32 = 900.0;
 /// a crop.
 const EXPORT_PAD: f32 = 32.0;
 
+const SPONSOR_URL: &str = "https://linzeyan.github.io/support/";
+
 /// The UI's own vocabulary for the layout options.
 ///
 /// Deliberately not `draft_layout`'s enums: those belong to the engine and
@@ -1212,6 +1214,11 @@ impl App {
                     self.annotate_buttons(ui);
                     ui.separator();
                     self.appearance_buttons(ui);
+                    ui.separator();
+                    if ui.button("Sponsor").clicked() {
+                        ui.ctx().open_url(egui::OpenUrl::new_tab(SPONSOR_URL));
+                        ui.close();
+                    }
                 });
                 return;
             }
@@ -1686,6 +1693,8 @@ impl App {
             return;
         }
         ui.with_layout(UiLayout::right_to_left(Align::Center), |ui| {
+            sponsor_link(ui);
+            ui.label(separator_dot());
             if self.settings.show_stats {
                 ui.label(RichText::new(self.canvas_summary()).monospace().weak());
             } else {
@@ -1920,6 +1929,13 @@ fn free_column_name(schema: &draft_ddl::Schema, table: usize) -> String {
         })
         .find(|name| t.column(name).is_none())
         .expect("an unbounded sequence contains an unused name")
+}
+
+fn sponsor_link(ui: &mut egui::Ui) {
+    let label = RichText::new("Sponsor")
+        .color(ui.visuals().text_color())
+        .underline();
+    ui.add(egui::Hyperlink::from_label_and_url(label, SPONSOR_URL).open_in_new_tab(true));
 }
 
 fn separator_dot() -> RichText {
