@@ -46,7 +46,7 @@ byte outside the spliced ranges is asserted unchanged.
 
 **Desktop** — download a build for macOS, Linux or Windows from
 [Releases](https://github.com/linzeyan/draft/releases). The macOS build is not
-signed or notarised; the archive explains how to open it anyway.
+notarised; the archive explains how to open it anyway.
 
 **From source** — needs a [Rust](https://rustup.rs) toolchain:
 

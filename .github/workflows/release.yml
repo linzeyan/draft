@@ -1,0 +1,110 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  check:
+    name: Check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Something to release since the previous tag
+        run: |
+          skip=(--exclude '*-*')
+          if [[ $GITHUB_REF_NAME == *-* ]]; then skip=(); fi
+          prev=$(git describe --tags --abbrev=0 --match 'v[0-9]*.*' "${skip[@]}" HEAD^ 2>/dev/null) || exit 0
+          diff=$(git diff --no-renames "$prev" HEAD -- . ':(exclude,glob)*.md' ':(exclude,glob)**/README*.md' \
+            ':(exclude,glob)LICENSE*' ':!docs' ':!site')
+          if ! awk '/^(\+\+\+|---) / { next }
+              /^Binary files / { found = 1 }
+              /^[+-]/ && tolower($0) !~ /^[+-][ \t]*(value )?[<"]?[a-z_]*version[a-z_]*[">]*[ \t,:=]*["v]*[0-9]|^[+-][ \t]*<string>[0-9.]+<\/string>/ { found = 1 }
+              END { exit !found }' <<<"$diff"; then
+            echo "::error::only documents, the website or the version number changed since $prev: nothing to release"
+            exit 1
+          fi
+      - name: Tag matches Cargo.toml
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)
+          if [[ $GITHUB_REF_NAME != "v$version" ]]; then
+            echo "::error::tag $GITHUB_REF_NAME does not match Cargo.toml version $version"
+            exit 1
+          fi
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: false
+      - run: make test
+
+  desktop:
+    name: Desktop (${{ matrix.os }})
+    needs: check
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-24.04, windows-latest]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: false
+      - name: Window-system dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxkbcommon-dev libwayland-dev libgl1-mesa-dev
+      - name: Build and package
+        shell: bash
+        run: make desktop
+      - uses: actions/upload-artifact@v7
+        with:
+          name: draft-${{ matrix.os }}
+          path: |
+            dist/*.zip
+            dist/*.tar.gz
+          if-no-files-found: error
+
+  release:
+    name: Create the release
+    needs: desktop
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ls -l dist
+          gh release create "$GITHUB_REF_NAME" dist/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --verify-tag \
+            --title "$GITHUB_REF_NAME" \
+            --generate-notes \
+            --notes "$(cat <<'EOF'
+          Paste a SQL schema, get an ER diagram you can pan, zoom and edit. The same thing runs in the browser, with nothing to install: https://draft-4w0.pages.dev
+
+          Each archive holds the desktop app and `draft`, the command line tool. Unpack it anywhere.
+
+          - **macOS** (Apple silicon): open `draft.app`. It is not notarised, so the first time go to System Settings > Privacy & Security and choose Open Anyway.
+          - **Windows** (x64): run `draft-app.exe`. SmartScreen may ask first: More info > Run anyway.
+          - **Linux** (x86_64, X11 or Wayland): run `draft-app`.
+          EOF
+          )"

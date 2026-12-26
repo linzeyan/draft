@@ -47,6 +47,7 @@ if [ "$os" = macos ]; then
   bundle="$out/draft.app"
   mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources"
   cp "$app" "$bundle/Contents/MacOS/draft"
+  cp crates/app/icon/draft.icns "$bundle/Contents/Resources/draft.icns"
   cat >"$bundle/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -54,7 +55,8 @@ if [ "$os" = macos ]; then
 <dict>
   <key>CFBundleName</key>              <string>draft</string>
   <key>CFBundleDisplayName</key>       <string>draft</string>
-  <key>CFBundleIdentifier</key>        <string>dev.draft.app</string>
+  <key>CFBundleIdentifier</key>        <string>com.zeyanlin.draft</string>
+  <key>CFBundleIconFile</key>          <string>draft</string>
   <key>CFBundleVersion</key>           <string>$version</string>
   <key>CFBundleShortVersionString</key><string>$version</string>
   <key>CFBundleExecutable</key>        <string>draft</string>
@@ -72,22 +74,24 @@ if [ "$os" = macos ]; then
 </dict>
 </plist>
 PLIST
-  # The build is unsigned, so Gatekeeper quarantines it on first open. Saying so
+  codesign --force --sign - "$bundle" || status=$?
+  # The build is not notarised, so Gatekeeper quarantines it on first open. Saying so
   # in the download beats a user concluding the application is broken.
   cat >"$out/FIRST RUN.txt" <<'TXT'
-This build is not signed or notarised, so macOS will refuse to open it the
-first time with "draft cannot be opened because the developer cannot be
-verified".
+This build is not notarised by Apple, so macOS will refuse to open it the
+first time.
 
-To open it anyway: right-click draft.app, choose Open, then Open again.
-You only have to do this once.
+To open it anyway: try to open draft.app once, then go to System Settings >
+Privacy & Security and choose Open Anyway. You only have to do this once.
 
-Or, from a terminal:  xattr -dr com.apple.quarantine draft.app
+Or, from a terminal in this folder, for the app and the command line tool:
 
-If you would rather not run an unsigned binary, the web version needs no
-install at all, and `cargo install --path crates/app` builds it yourself.
+  xattr -dr com.apple.quarantine draft.app draft
+
+If you would rather not run it, the web version at https://draft-4w0.pages.dev
+needs no install at all.
 TXT
-  (cd dist && zip -qr "$name.zip" "$name") || status=$?
+  ditto -c -k --keepParent "$out" "dist/$name.zip" || status=$?
   artifact="dist/$name.zip"
 elif [ "$os" = windows ]; then
   cp "$app" "$out/"

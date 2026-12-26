@@ -63,3 +63,6 @@ eframe = { version = "0.36.2", default-features = false, features = ["links", "w
 # `xdg-portal` keeps the Linux build off GTK; `tokio` is what the portal backend
 # needs to drive its D-Bus calls.
 rfd = { version = "0.15", default-features = false, features = ["xdg-portal", "tokio"] }
+
+[target.'cfg(windows)'.build-dependencies]
+embed-resource = "3.0.12"

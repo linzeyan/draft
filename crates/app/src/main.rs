@@ -3,6 +3,7 @@
 //! One binary, two entry points. Everything above them is the same code: the
 //! browser and the desktop differ only in how the window is obtained and where
 //! start-up arguments come from.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod annotate;
 mod app;
@@ -27,11 +28,18 @@ use platform::Startup;
 #[cfg(not(target_arch = "wasm32"))]
 fn main() -> eframe::Result<()> {
     let startup = Startup::from_args(&std::env::args().skip(1).collect::<Vec<_>>());
+    let icon = if cfg!(target_os = "macos") {
+        egui::IconData::default()
+    } else {
+        eframe::icon_data::from_png_bytes(include_bytes!("../icon/draft.png"))
+            .expect("the bundled icon is a PNG")
+    };
     eframe::run_native(
         "draft",
         eframe::NativeOptions {
             viewport: egui::ViewportBuilder::default()
                 .with_title("draft")
+                .with_icon(icon)
                 .with_inner_size([1400.0, 900.0])
                 .with_min_inner_size([640.0, 400.0])
                 .with_drag_and_drop(true),
