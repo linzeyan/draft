@@ -35,8 +35,10 @@ if ! command -v trunk > /dev/null; then
 fi
 
 # Canonical URLs and the sitemap have to be absolute. CF_PAGES_URL is the
-# deployment's own address, which is right for a preview branch; production
-# wants the custom domain, so an explicit SITE_URL wins.
+# deployment's own address, even for production, so only a preview uses it.
+if [ "${CF_PAGES_BRANCH:-}" = main ]; then
+  SITE_URL="${SITE_URL:-https://draft-4w0.pages.dev}"
+fi
 export SITE_URL="${SITE_URL:-${CF_PAGES_URL:-}}"
 if [ -z "$SITE_URL" ]; then
   echo "no SITE_URL and no CF_PAGES_URL: canonical URLs would point at localhost" >&2

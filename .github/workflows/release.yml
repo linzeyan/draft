@@ -3,6 +3,7 @@ name: Release
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -20,6 +21,7 @@ jobs:
         with:
           fetch-depth: 0
       - name: Something to release since the previous tag
+        if: github.ref_type == 'tag'
         run: |
           skip=(--exclude '*-*')
           if [[ $GITHUB_REF_NAME == *-* ]]; then skip=(); fi
@@ -34,6 +36,7 @@ jobs:
             exit 1
           fi
       - name: Tag matches Cargo.toml
+        if: github.ref_type == 'tag'
         run: |
           version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)
           if [[ $GITHUB_REF_NAME != "v$version" ]]; then
@@ -66,9 +69,31 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libxkbcommon-dev libwayland-dev libgl1-mesa-dev
+      - name: Import the Developer ID certificate
+        if: runner.os == 'macOS'
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          KEYCHAIN_PASSWORD: ${{ secrets.KEYCHAIN_PASSWORD }}
+        run: bash .github/scripts/macos-notarize.sh import
       - name: Build and package
         shell: bash
+        env:
+          SIGN_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
         run: make desktop
+      - name: Notarize and staple
+        if: runner.os == 'macOS'
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          zip=$(ls dist/draft-*-macos-*.zip)
+          dir=${zip%.zip}
+          bash .github/scripts/macos-notarize.sh submit "$zip"
+          xcrun stapler staple "$dir/draft.app"
+          spctl --assess --type execute --verbose=2 "$dir/draft.app"
+          ditto -c -k --keepParent "$dir" "$zip"
       - uses: actions/upload-artifact@v7
         with:
           name: draft-${{ matrix.os }}
@@ -80,6 +105,7 @@ jobs:
   release:
     name: Create the release
     needs: desktop
+    if: github.ref_type == 'tag'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -103,8 +129,8 @@ jobs:
 
           Each archive holds the desktop app and `draft`, the command line tool. Unpack it anywhere.
 
-          - **macOS** (Apple silicon): open `draft.app`. It is not notarised, so the first time go to System Settings > Privacy & Security and choose Open Anyway.
+          - **macOS** (Apple silicon): open `draft.app`.
           - **Windows** (x64): run `draft-app.exe`. SmartScreen may ask first: More info > Run anyway.
-          - **Linux** (x86_64, X11 or Wayland): run `draft-app`.
+          - **Linux** (x86_64, X11 or Wayland, glibc 2.39 or later: Ubuntu 24.04, Fedora 40, Debian 13): run `draft-app`.
           EOF
           )"

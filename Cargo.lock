@@ -512,7 +512,7 @@ checksum = "d8b14ccef22fc6f5a8f4d7d768562a182c04ce9a3b3157b91390b52ddfdf1a76"
 
 [[package]]
 name = "draft-app"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "draft-ddl",
  "draft-export",
@@ -535,7 +535,7 @@ dependencies = [
 
 [[package]]
 name = "draft-cli"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "draft-ddl",
  "draft-export",
@@ -546,11 +546,11 @@ dependencies = [
 
 [[package]]
 name = "draft-ddl"
-version = "0.1.0"
+version = "0.1.1"
 
 [[package]]
 name = "draft-export"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "draft-ddl",
  "draft-layout",
@@ -562,7 +562,7 @@ dependencies = [
 
 [[package]]
 name = "draft-front"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "draft-ddl",
  "draft-geom",
@@ -573,7 +573,7 @@ dependencies = [
 
 [[package]]
 name = "draft-geom"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "draft-ddl",
  "draft-layout",
@@ -581,7 +581,7 @@ dependencies = [
 
 [[package]]
 name = "draft-layout"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "draft-ddl",
  "dugong",
@@ -590,14 +590,14 @@ dependencies = [
 
 [[package]]
 name = "draft-model"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "draft-ddl",
 ]
 
 [[package]]
 name = "draft-view"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "draft-ddl",
  "draft-geom",

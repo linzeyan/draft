@@ -74,10 +74,14 @@ if [ "$os" = macos ]; then
 </dict>
 </plist>
 PLIST
-  codesign --force --sign - "$bundle" || status=$?
-  # The build is not notarised, so Gatekeeper quarantines it on first open. Saying so
-  # in the download beats a user concluding the application is broken.
-  cat >"$out/FIRST RUN.txt" <<'TXT'
+  if [ -n "${SIGN_IDENTITY:-}" ]; then
+    for signed in "$bundle" "$out/draft"; do
+      codesign --force --options runtime --timestamp --sign "$SIGN_IDENTITY" \
+        ${SIGN_KEYCHAIN:+--keychain "$SIGN_KEYCHAIN"} "$signed" || status=$?
+    done
+  else
+    codesign --force --sign - "$bundle" || status=$?
+    cat >"$out/FIRST RUN.txt" <<'TXT'
 This build is not notarised by Apple, so macOS will refuse to open it the
 first time.
 
@@ -91,6 +95,7 @@ Or, from a terminal in this folder, for the app and the command line tool:
 If you would rather not run it, the web version at https://draft-4w0.pages.dev
 needs no install at all.
 TXT
+  fi
   ditto -c -k --keepParent "$out" "dist/$name.zip" || status=$?
   artifact="dist/$name.zip"
 elif [ "$os" = windows ]; then
