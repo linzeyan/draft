@@ -3,7 +3,17 @@ name: CI
 on:
   push:
     branches: [main]
+    paths: &inputs
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "Makefile"
+      - "crates/**"
+      - "fixtures/**"
+      - "spikes/**"
+      - "web/**"
+      - ".github/workflows/ci.yml"
   pull_request:
+    paths: *inputs
 
 env:
   CARGO_TERM_COLOR: always
